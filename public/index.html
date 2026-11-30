@@ -1,20 +1,180 @@
 <!DOCTYPE html>
 <html lang="fr">
+
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TaskFlow</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#f7f7fc">
+  <title>TaskFlow | Gestion des tâches</title>
   <link rel="stylesheet" href="style.css">
 </head>
+
 <body>
-  <main>
-    <h1>TaskFlow</h1>
-    <form id="form">
-      <input id="title" placeholder="Nouvelle tâche..." required>
-      <button type="submit">Ajouter</button>
-    </form>
-    <ul id="list"></ul>
-  </main>
+
+  <div class="app-container">
+
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">✓</div>
+        <span>TaskFlow</span>
+      </div>
+
+      <div class="sidebar-section">
+        <p class="sidebar-label">MENU PRINCIPAL</p>
+
+        <nav class="navigation">
+          <button class="nav-link active" data-filter="all">
+            <span>▦</span> Dashboard
+          </button>
+
+          <button class="nav-link" data-filter="pending">
+            <span>◷</span> En attente
+          </button>
+
+          <button class="nav-link" data-filter="completed">
+            <span>✓</span> Terminées
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-bottom">
+        <div class="sidebar-help">
+          <div class="help-icon">✦</div>
+          <p>Reste organisé !</p>
+          <small>Chaque tâche accomplie est un pas vers ton objectif.</small>
+        </div>
+        <p class="sidebar-footer">TaskFlow © 2026</p>
+      </div>
+    </aside>
+
+    <!-- Main content -->
+    <main class="main-content">
+
+      <header class="topbar">
+        <div>
+          <p class="welcome-text">BONJOUR 👋</p>
+          <h1>Mon espace de travail</h1>
+          <p class="page-subtitle">Organise tes tâches et avance chaque jour.</p>
+        </div>
+
+        <div class="profile">
+          <div class="profile-avatar">B</div>
+          <div>
+            <strong>Mon espace</strong>
+            <small>Utilisateur</small>
+          </div>
+        </div>
+      </header>
+
+      <!-- Statistics -->
+      <section class="stats-grid">
+
+        <article class="stat-card">
+          <div class="stat-icon purple">▦</div>
+          <p>Total des tâches</p>
+          <h2 id="totalTasks">0</h2>
+          <small>Toutes tes tâches</small>
+        </article>
+
+        <article class="stat-card">
+          <div class="stat-icon green">✓</div>
+          <p>Tâches terminées</p>
+          <h2 id="completedTasks">0</h2>
+          <small>Objectifs accomplis</small>
+        </article>
+
+        <article class="stat-card">
+          <div class="stat-icon orange">◷</div>
+          <p>En attente</p>
+          <h2 id="pendingTasks">0</h2>
+          <small>À réaliser</small>
+        </article>
+
+      </section>
+
+      <!-- Task management -->
+      <section class="tasks-section">
+
+        <div class="section-heading">
+          <div>
+            <h2>Mes tâches</h2>
+            <p>Gère et organise tes activités.</p>
+          </div>
+        </div>
+
+        <!-- Add / Edit form -->
+        <form id="form" class="task-form">
+
+          <div class="input-wrapper">
+            <span>✎</span>
+            <input type="text" id="title" placeholder="Quelle tâche souhaites-tu accomplir ?" maxlength="150" required>
+          </div>
+
+          <button type="submit" id="submitBtn" class="primary-btn">
+            + Ajouter une tâche
+          </button>
+
+          <button type="button" id="cancelEdit" class="cancel-btn hidden">
+            Annuler
+          </button>
+
+        </form>
+
+        <!-- Search and filters -->
+        <div class="task-toolbar">
+
+          <div class="search-box">
+            <span>⌕</span>
+            <input type="search" id="searchInput" placeholder="Rechercher une tâche...">
+          </div>
+
+          <div class="filter-buttons">
+            <button class="filter-btn active" data-filter="all">
+              Toutes
+            </button>
+            <button class="filter-btn" data-filter="pending">
+              En attente
+            </button>
+            <button class="filter-btn" data-filter="completed">
+              Terminées
+            </button>
+          </div>
+
+        </div>
+
+        <!-- Task list -->
+        <div class="task-list-header">
+          <span>DESCRIPTION</span>
+          <span>STATUT</span>
+          <span>ACTIONS</span>
+        </div>
+
+        <ul id="list" class="task-list"></ul>
+
+        <div id="emptyState" class="empty-state hidden">
+          <div class="empty-icon">✓</div>
+          <h3>Aucune tâche trouvée</h3>
+          <p>Ajoute une tâche ou modifie tes filtres.</p>
+        </div>
+
+        <div class="tasks-footer">
+          <span id="taskCount">0 tâche</span>
+          <span>TaskFlow – Organise ta journée</span>
+        </div>
+
+      </section>
+
+      <footer class="main-footer">
+        Fait avec soin pour mieux organiser ton travail.
+      </footer>
+
+    </main>
+
+  </div>
+
   <script src="app.js"></script>
 </body>
+
 </html>
+```
