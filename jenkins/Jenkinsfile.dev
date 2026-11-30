@@ -1,0 +1,88 @@
+def buildImage(String v) {
+  sh """#!/bin/bash
+set -o pipefail
+docker build --build-arg NODE_VERSION=${v} -t taskflow:dev-node${v} . 2>&1 | tee artifacts/build-node${v}.log
+"""
+}
+
+pipeline {
+  agent any
+
+  options {
+    timestamps()
+    timeout(time: 15, unit: 'MINUTES')
+    buildDiscarder(logRotator(numToKeepStr: '10'))
+  }
+
+  triggers { pollSCM('H/2 * * * *') }
+
+  environment {
+    CONTAINER = "taskflow-dev-${BUILD_NUMBER}"
+  }
+
+  stages {
+    stage('Checkout') {
+      steps {
+        checkout scm
+        sh 'git log -1 --oneline'
+      }
+    }
+
+    stage('Setup') {
+      steps {
+        sh '''
+          mkdir -p artifacts
+          docker --version
+          git rev-parse --short HEAD > artifacts/commit.txt
+        '''
+      }
+    }
+
+    stage('Build') {
+      parallel {
+        stage('Node 18') { steps { buildImage('18') } }
+        stage('Node 20') { steps { buildImage('20') } }
+        stage('Node 22') { steps { buildImage('22') } }
+      }
+    }
+
+    stage('Run (Docker)') {
+      steps {
+        sh 'docker run -d --name $CONTAINER taskflow:dev-node20'
+        sh 'sleep 5'
+      }
+    }
+
+    stage('Smoke Test') {
+      steps {
+        sh '''#!/bin/bash
+          if docker exec $CONTAINER wget -qO- http://localhost:3000/health | grep -q '"status":"ok"'; then
+            echo "SMOKE: PASSED" | tee artifacts/smoke-result.txt
+          else
+            echo "SMOKE: FAILED" | tee artifacts/smoke-result.txt
+            exit 1
+          fi
+        '''
+      }
+    }
+
+    stage('Archive Artifacts') {
+      steps {
+        sh 'docker logs $CONTAINER > artifacts/container.log 2>&1 || true'
+        archiveArtifacts artifacts: 'artifacts/**', allowEmptyArchive: true
+      }
+    }
+
+    stage('Cleanup') {
+      steps { sh 'docker rm -f $CONTAINER || true' }
+    }
+  }
+
+  post {
+    always {
+      sh "echo 'Build #${BUILD_NUMBER} : ${currentBuild.currentResult}' > artifacts/pipeline-report.txt || true"
+      archiveArtifacts artifacts: 'artifacts/**', allowEmptyArchive: true
+      sh 'docker rm -f $CONTAINER || true'
+    }
+  }
+}
