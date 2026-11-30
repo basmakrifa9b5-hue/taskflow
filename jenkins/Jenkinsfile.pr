@@ -48,14 +48,16 @@ pipeline {
             }
         }
 
-        stage('Run (Docker)') {
-            steps {
-                bat '''
-                    docker run -d --name "%CONTAINER%" -p 3001:3000 "%IMAGE%"
-                    timeout /t 5 /nobreak > nul
-                '''
-            }
-        }
+        
+stage('Run (Docker)') {
+    steps {
+        bat '''
+            docker run -d --name "%CONTAINER%" -p 3001:3000 "%IMAGE%"
+            powershell -NoProfile -Command "Start-Sleep -Seconds 5"
+        '''
+    }
+}
+
 
         stage('Smoke Test') {
             steps {
