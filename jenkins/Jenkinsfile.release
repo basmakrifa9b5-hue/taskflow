@@ -97,7 +97,7 @@ pipeline {
         stage('Smoke Test') {
             steps {
                 powershell '''
-                    $env:BASE_URL = "http://localhost:3000"
+                    $env:BASE_URL = "http://localhost:3003"
                     $env:RESULT_FILE = "artifacts/smoke-results.txt"
 
                     & "C:\\Program Files\\Git\\bin\\bash.exe" tests/smoke.sh
