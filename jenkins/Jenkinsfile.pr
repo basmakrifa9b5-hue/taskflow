@@ -1,0 +1,92 @@
+
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        timeout(time: 15, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+    }
+
+    environment {
+        CONTAINER = "taskflow-pr-${BUILD_NUMBER}"
+        IMAGE = "taskflow:pr-${BUILD_NUMBER}"
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                checkout scm
+                bat 'git log -1 --oneline'
+            }
+        }
+
+        stage('Setup') {
+            steps {
+                bat '''
+                    if not exist artifacts mkdir artifacts
+                    node --version
+                    npm --version
+                    docker --version
+                    git rev-parse --short HEAD > artifacts\\commit.txt
+                '''
+            }
+        }
+
+        stage('Build & Tests') {
+            steps {
+                bat 'npm ci'
+                bat 'npm test'
+                bat '''
+                    docker build -t "%IMAGE%" . > artifacts\\docker-build.log 2>&1
+                    if errorlevel 1 (
+                        type artifacts\\docker-build.log
+                        exit /b 1
+                    )
+                '''
+            }
+        }
+
+        
+stage('Run (Docker)') {
+    steps {
+        bat '''
+            docker run -d --name "%CONTAINER%" -p 3001:3000 "%IMAGE%"
+            powershell -NoProfile -Command "Start-Sleep -Seconds 5"
+        '''
+    }
+}
+
+
+stage('Smoke Test') {
+    steps {
+        bat '''
+            bash -c "BASE_URL=http://localhost:3001 bash tests/smoke.sh"
+            if errorlevel 1 exit /b 1
+        '''
+    }
+}
+
+        stage('Archive Artifacts') {
+            steps {
+                bat '''
+                    if exist smoke-results.txt (
+                        copy /Y smoke-results.txt artifacts\\smoke-results.txt
+                    )
+                    docker logs "%CONTAINER%" > artifacts\\container.log 2>&1
+                '''
+                archiveArtifacts artifacts: 'artifacts/**', allowEmptyArchive: true
+            }
+        }
+    }
+
+    post {
+        always {
+            bat 'docker rm -f "%CONTAINER%" 2>nul || exit /b 0'
+            archiveArtifacts artifacts: 'artifacts/**,smoke-results.txt',
+                             allowEmptyArchive: true
+        }
+    }
+}
