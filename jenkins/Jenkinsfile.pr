@@ -60,15 +60,14 @@ stage('Run (Docker)') {
 }
 
 
-        stage('Smoke Test') {
-            steps {
-                bat '''
-                    set "BASE_URL=http://localhost:3001"
-                    bash tests/smoke.sh
-                    if errorlevel 1 exit /b 1
-                '''
-            }
-        }
+stage('Smoke Test') {
+    steps {
+        bat '''
+            bash -c "BASE_URL=http://localhost:3001 bash tests/smoke.sh"
+            if errorlevel 1 exit /b 1
+        '''
+    }
+}
 
         stage('Archive Artifacts') {
             steps {
