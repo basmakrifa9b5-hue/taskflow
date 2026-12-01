@@ -2,7 +2,7 @@
 #!/usr/bin/env bash
 
 BASE_URL="${BASE_URL:-http://localhost:3000}"
-RESULT_FILE="smoke-results.txt"
+RESULT_FILE="${RESULT_FILE:-smoke-results.txt}"
 
 : > "$RESULT_FILE"
 
