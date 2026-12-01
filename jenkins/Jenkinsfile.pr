@@ -17,6 +17,7 @@ pipeline {
 
         stage('Checkout') {
             steps {
+                deleteDir()
                 checkout scm
                 bat 'git log -1 --oneline'
             }
