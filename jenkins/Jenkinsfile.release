@@ -53,7 +53,7 @@ pipeline {
                 powershell '''
                     $ErrorActionPreference = "Continue"
 
-                    & $env:DOCKER_EXE run --rm `
+                    docker run --rm `
                         -v "${env:WORKSPACE}:/app" `
                         -w /app `
                         node:22-alpine `
@@ -64,7 +64,7 @@ pipeline {
                         exit $LASTEXITCODE
                     }
 
-                    & $env:DOCKER_EXE build `
+                    docker build `
                         -t $env:IMAGE . 2>&1 |
                         Tee-Object -FilePath artifacts/build.log -Append
 
@@ -78,9 +78,9 @@ pipeline {
         stage('Run (Docker)') {
             steps {
                 powershell '''
-                    & $env:DOCKER_EXE rm -f $env:CONTAINER 2>$null
+                    docker rm -f $env:CONTAINER 2>$null
 
-                    & $env:DOCKER_EXE run -d `
+                    docker run -d `
                         --name $env:CONTAINER `
                         -p 3000:3000 `
                         $env:IMAGE
@@ -130,8 +130,8 @@ pipeline {
         stage('Cleanup') {
             steps {
                 powershell '''
-                    & $env:DOCKER_EXE rm -f $env:CONTAINER 2>$null
-                    & $env:DOCKER_EXE image rm $env:IMAGE 2>$null
+                    docker rm -f $env:CONTAINER 2>$null
+                    docker image rm $env:IMAGE 2>$null
                     exit 0
                 '''
             }
@@ -161,8 +161,8 @@ pipeline {
                              allowEmptyArchive: true
 
             powershell '''
-                & $env:DOCKER_EXE rm -f $env:CONTAINER 2>$null
-                & $env:DOCKER_EXE image rm $env:IMAGE 2>$null
+                docker rm -f $env:CONTAINER 2>$null
+                docker image rm $env:IMAGE 2>$null
                 exit 0
             '''
         }
