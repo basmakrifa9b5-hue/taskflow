@@ -85,8 +85,16 @@ stage('Smoke Test') {
     post {
         always {
             bat 'docker rm -f "%CONTAINER%" 2>nul || exit /b 0'
+            bat """
+                if not exist artifacts mkdir artifacts
+                echo Pipeline : PR Build et Smoke > artifacts\\pipeline-report.txt
+                echo Build : %BUILD_NUMBER% >> artifacts\\pipeline-report.txt
+                echo Branche : %BRANCH_NAME% >> artifacts\\pipeline-report.txt
+                echo Resultat : ${currentBuild.currentResult} >> artifacts\\pipeline-report.txt
+                echo Duree : ${currentBuild.durationString} >> artifacts\\pipeline-report.txt
+            """
             archiveArtifacts artifacts: 'artifacts/**,smoke-results.txt',
-                             allowEmptyArchive: true
+                    allowEmptyArchive: true
         }
     }
 }
