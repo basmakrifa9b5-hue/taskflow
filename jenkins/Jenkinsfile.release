@@ -108,6 +108,12 @@ pipeline {
                 '''
             }
         }
+stage('Test Failure') {
+    steps {
+        echo 'Simulation volontaire d une erreur...'
+        sh 'exit 1'
+    }
+}
 
         stage('Archive Artifacts') {
             steps {
