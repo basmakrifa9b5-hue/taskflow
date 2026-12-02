@@ -1,147 +1,110 @@
-// Pipeline 2 - Build complet sur push vers `dev`
-// Checkout -> Setup -> Test -> Build -> Run (Docker) -> Smoke Test -> Archive Artifacts -> Cleanup
-// Build, Run et Smoke s'executent en parallele pour Node 18, 20 et 22.
+// Pipeline 2 - Build complet sur push vers `dev` (Jenkins sous Windows : commandes `bat`)
+// Checkout -> Setup -> Test -> Build (parallele Node 18/20/22) -> Run (Docker, port 3002) -> Smoke Test -> Archive Artifacts -> Cleanup
 
-def VERSIONS = ['18', '20', '22']
-
-def buildImage(String v) {
-  sh """#!/bin/bash
-set -o pipefail
-docker build --build-arg NODE_VERSION=${v} -t taskflow:dev-node${v} . 2>&1 | tee artifacts/build-node${v}.log
-"""
-}
-
-def runContainer(String v) {
-  sh "docker run -d --name taskflow-dev-${env.BUILD_NUMBER}-n${v} taskflow:dev-node${v}"
-}
-
-// Le test s'execute DANS le conteneur (port 3000 interne) : aucun port a publier,
-// donc pas de conflit entre versions ni avec les ports reserves par Windows.
-def smokeTest(String v) {
-  sh """#!/bin/bash
-NAME=taskflow-dev-${env.BUILD_NUMBER}-n${v}
-for i in \$(seq 1 10); do
-  docker exec \$NAME wget -qO- http://127.0.0.1:3002/health >/dev/null 2>&1 && break
-  sleep 2
-done
-if docker exec \$NAME wget -qO- http://127.0.0.1:3002/health | grep -q '"status":"ok"'; then
-  echo "SMOKE Node ${v}: PASSED" | tee artifacts/smoke-node${v}.txt
-else
-  echo "SMOKE Node ${v}: FAILED" | tee artifacts/smoke-node${v}.txt
-  exit 1
-fi
-"""
-}
+def versions = ['18', '20', '22']
 
 pipeline {
-  agent any
+    agent any
 
-  options {
-    timestamps()
-    timeout(time: 30, unit: 'MINUTES')
-    buildDiscarder(logRotator(numToKeepStr: '10'))
-    disableConcurrentBuilds()
-  }
-
-  triggers { pollSCM('H/2 * * * *') }
-
-  stages {
-    stage('Checkout') {
-      steps {
-        deleteDir()                       // workspace propre a chaque build
-        checkout scm
-        sh 'git log -1 --oneline'
-      }
+    options {
+        timestamps()
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+        disableConcurrentBuilds()     // un seul build a la fois : le port 3002 est unique
     }
 
-    stage('Setup') {
-      steps {
-        sh '''#!/bin/bash
-          mkdir -p artifacts
-          docker --version
-          docker info > /dev/null
-          git rev-parse --short HEAD > artifacts/commit.txt
-        '''
-      }
+    stages {
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                checkout scm
+                bat 'git log -1 --oneline'
+            }
+        }
+
+        stage('Setup') {
+            steps {
+                bat '''
+                    if not exist artifacts mkdir artifacts
+                    node --version
+                    docker --version
+                    git rev-parse --short HEAD > artifacts\\commit.txt
+                '''
+            }
+        }
+
+        stage('Test') {
+            steps {
+                bat 'npm ci'
+                bat 'npm test'
+            }
+        }
+
+        // Les 3 versions de Node sont construites en parallele
+        stage('Build') {
+            steps {
+                script {
+                    def branches = [:]
+                    for (v in versions) {
+                        def ver = v
+                        branches["Node ${ver}"] = {
+                            bat """
+                                docker build --build-arg NODE_VERSION=${ver} -t taskflow:dev-node${ver}-%BUILD_NUMBER% . > artifacts\\build-node${ver}.log 2>&1
+                                set RC=%errorlevel%
+                                type artifacts\\build-node${ver}.log
+                                exit /b %RC%
+                            """
+                        }
+                    }
+                    parallel branches
+                }
+            }
+        }
+
+        // Le conteneur de reference (Node 20) est lance sur le port 3002
+        stage('Run (Docker)') {
+            steps {
+                bat 'docker run -d --name taskflow-dev-%BUILD_NUMBER% -p 3002:3000 taskflow:dev-node20-%BUILD_NUMBER%'
+                bat 'powershell -NoProfile -Command "Start-Sleep -Seconds 5"'
+            }
+        }
+
+        stage('Smoke Test') {
+            steps {
+                bat '''
+                    bash -c "BASE_URL=http://localhost:3002 bash tests/smoke.sh"
+                    set RC=%errorlevel%
+                    copy /Y smoke-results.txt artifacts\\smoke-result.txt
+                    exit /b %RC%
+                '''
+            }
+        }
+
+        stage('Archive Artifacts') {
+            steps {
+                bat 'docker logs taskflow-dev-%BUILD_NUMBER% > artifacts\\container.log 2>&1 || exit /b 0'
+                archiveArtifacts artifacts: 'artifacts/**', allowEmptyArchive: true
+            }
+        }
+
+        stage('Cleanup') {
+            steps {
+                bat 'docker rm -f taskflow-dev-%BUILD_NUMBER% 2>nul || exit /b 0'
+                script {
+                    for (v in versions) {
+                        bat "docker rmi -f taskflow:dev-node${v}-%BUILD_NUMBER% 2>nul || exit /b 0"
+                    }
+                }
+            }
+        }
     }
 
-    stage('Test') {
-      steps {
-        sh '''#!/bin/bash
-          set -o pipefail
-          if command -v npm >/dev/null 2>&1; then
-            npm ci
-            npm test 2>&1 | tee artifacts/test-results.txt
-          else
-            echo "npm absent sur cet agent : tests unitaires non lances" | tee artifacts/test-results.txt
-          fi
-        '''
-      }
+    post {
+        always {
+            bat 'docker logs taskflow-dev-%BUILD_NUMBER% > artifacts\\container.log 2>&1 || exit /b 0'
+            bat 'docker rm -f taskflow-dev-%BUILD_NUMBER% 2>nul || exit /b 0'
+            bat "echo Pipeline dev build %BUILD_NUMBER% : ${currentBuild.currentResult} > artifacts\\pipeline-report.txt || exit /b 0"
+            archiveArtifacts artifacts: 'artifacts/**', allowEmptyArchive: true
+        }
     }
-
-    stage('Build') {
-      parallel {
-        stage('Node 18') { steps { buildImage('18') } }
-        stage('Node 20') { steps { buildImage('20') } }
-        stage('Node 22') { steps { buildImage('22') } }
-      }
-    }
-
-    stage('Run (Docker)') {
-      parallel {
-        stage('Node 18') { steps { runContainer('18') } }
-        stage('Node 20') { steps { runContainer('20') } }
-        stage('Node 22') { steps { runContainer('22') } }
-      }
-    }
-
-    stage('Smoke Test') {
-      parallel {
-        stage('Node 18') { steps { smokeTest('18') } }
-        stage('Node 20') { steps { smokeTest('20') } }
-        stage('Node 22') { steps { smokeTest('22') } }
-      }
-    }
-
-    stage('Archive Artifacts') {
-      steps {
-        sh '''#!/bin/bash
-          for v in 18 20 22; do
-            docker logs taskflow-dev-$BUILD_NUMBER-n$v > artifacts/container-node$v.log 2>&1 || true
-          done
-          cat artifacts/smoke-node*.txt > artifacts/smoke-result.txt
-        '''
-        archiveArtifacts artifacts: 'artifacts/**', allowEmptyArchive: true
-      }
-    }
-
-    stage('Cleanup') {
-      steps {
-        sh '''#!/bin/bash
-          for v in 18 20 22; do
-            docker rm -f taskflow-dev-$BUILD_NUMBER-n$v || true
-            docker rmi -f taskflow:dev-node$v || true
-          done
-        '''
-      }
-    }
-  }
-
-  post {
-    always {
-      sh '''#!/bin/bash
-        mkdir -p artifacts
-        for v in 18 20 22; do
-          docker logs taskflow-dev-$BUILD_NUMBER-n$v > artifacts/container-node$v.log 2>&1 || true
-        done
-      '''
-      sh "echo 'Build #${BUILD_NUMBER} : ${currentBuild.currentResult}' > artifacts/pipeline-report.txt || true"
-      archiveArtifacts artifacts: 'artifacts/**', allowEmptyArchive: true
-      sh '''#!/bin/bash
-        for v in 18 20 22; do docker rm -f taskflow-dev-$BUILD_NUMBER-n$v || true; done
-      '''
-    }
-    success { echo 'Pipeline dev : PASSED' }
-    failure { echo 'Pipeline dev : FAILED - voir le stage rouge et les artefacts' }
-  }
 }
