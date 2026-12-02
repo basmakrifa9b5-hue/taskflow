@@ -1,5 +1,5 @@
 // Pipeline 2 - Build complet sur push vers `dev` (Jenkins sous Windows : commandes `bat`)
-// Checkout -> Setup -> Test -> Build (parallele Node 18/20/22) -> Run (Docker) -> Smoke Test -> Archive Artifacts -> Cleanup
+// Checkout -> Setup -> Test -> Build (parallele Node 18/20/22) -> Run (Docker, port 3002) -> Smoke Test -> Archive Artifacts -> Cleanup
 
 def versions = ['18', '20', '22']
 
@@ -10,6 +10,7 @@ pipeline {
         timestamps()
         timeout(time: 30, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '10'))
+        disableConcurrentBuilds()     // un seul build a la fois : le port 3002 est unique
     }
 
     stages {
@@ -39,6 +40,7 @@ pipeline {
             }
         }
 
+        // Les 3 versions de Node sont construites en parallele
         stage('Build') {
             steps {
                 script {
@@ -59,52 +61,37 @@ pipeline {
             }
         }
 
+        // Le conteneur de reference (Node 20) est lance sur le port 3002
         stage('Run (Docker)') {
             steps {
-                script {
-                    for (v in versions) {
-                        // un port par version : 3018, 3020, 3022
-                        bat "docker run -d --name taskflow-dev-node${v}-%BUILD_NUMBER% -p 30${v}:3000 taskflow:dev-node${v}-%BUILD_NUMBER%"
-                    }
-                }
+                bat 'docker run -d --name taskflow-dev-%BUILD_NUMBER% -p 3002:3000 taskflow:dev-node20-%BUILD_NUMBER%'
                 bat 'powershell -NoProfile -Command "Start-Sleep -Seconds 5"'
             }
         }
 
         stage('Smoke Test') {
             steps {
-                script {
-                    for (v in versions) {
-                        // une version en echec ne bloque pas les autres : Archive et Cleanup s'executent quand meme
-                        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
-                            bat """
-                                bash -c "BASE_URL=http://localhost:30${v} bash tests/smoke.sh"
-                                set RC=%errorlevel%
-                                copy /Y smoke-results.txt artifacts\\smoke-node${v}.txt
-                                exit /b %RC%
-                            """
-                        }
-                    }
-                }
+                bat '''
+                    bash -c "BASE_URL=http://localhost:3002 bash tests/smoke.sh"
+                    set RC=%errorlevel%
+                    copy /Y smoke-results.txt artifacts\\smoke-result.txt
+                    exit /b %RC%
+                '''
             }
         }
 
         stage('Archive Artifacts') {
             steps {
-                script {
-                    for (v in versions) {
-                        bat "docker logs taskflow-dev-node${v}-%BUILD_NUMBER% > artifacts\\container-node${v}.log 2>&1 || exit /b 0"
-                    }
-                }
+                bat 'docker logs taskflow-dev-%BUILD_NUMBER% > artifacts\\container.log 2>&1 || exit /b 0'
                 archiveArtifacts artifacts: 'artifacts/**', allowEmptyArchive: true
             }
         }
 
         stage('Cleanup') {
             steps {
+                bat 'docker rm -f taskflow-dev-%BUILD_NUMBER% 2>nul || exit /b 0'
                 script {
                     for (v in versions) {
-                        bat "docker rm -f taskflow-dev-node${v}-%BUILD_NUMBER% 2>nul || exit /b 0"
                         bat "docker rmi -f taskflow:dev-node${v}-%BUILD_NUMBER% 2>nul || exit /b 0"
                     }
                 }
@@ -114,11 +101,8 @@ pipeline {
 
     post {
         always {
-            script {
-                for (v in versions) {
-                    bat "docker rm -f taskflow-dev-node${v}-%BUILD_NUMBER% 2>nul || exit /b 0"
-                }
-            }
+            bat 'docker logs taskflow-dev-%BUILD_NUMBER% > artifacts\\container.log 2>&1 || exit /b 0'
+            bat 'docker rm -f taskflow-dev-%BUILD_NUMBER% 2>nul || exit /b 0'
             bat "echo Pipeline dev build %BUILD_NUMBER% : ${currentBuild.currentResult} > artifacts\\pipeline-report.txt || exit /b 0"
             archiveArtifacts artifacts: 'artifacts/**', allowEmptyArchive: true
         }
