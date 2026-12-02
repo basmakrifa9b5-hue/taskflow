@@ -1,0 +1,170 @@
+
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        timeout(time: 20, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+    }
+
+    environment {
+        DOCKER_EXE = 'C:\\Users\\dell\\AppData\\Local\\Programs\\DockerDesktop\\resources\\bin\\docker.exe'
+        IMAGE = "taskflow-release-${BUILD_NUMBER}"
+        CONTAINER = "taskflow-release-${BUILD_NUMBER}"
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                checkout scm
+                bat 'git log -1 --oneline'
+            }
+        }
+
+        stage('Setup') {
+            steps {
+                powershell '''
+                    $ErrorActionPreference = "Stop"
+
+                    New-Item -ItemType Directory -Force artifacts | Out-Null
+
+                    $tag = $env:TAG_NAME
+
+                    if (-not $tag) {
+                        $tag = git describe --tags --exact-match 2>$null
+                    }
+
+                    if (-not $tag -or $tag -notmatch '^v\\d+\\.\\d+\\.\\d+$') {
+                        throw "A valid Git tag vX.Y.Z is required."
+                    }
+
+                    Set-Content artifacts/version.txt $tag
+
+                    git rev-parse --short HEAD |
+                        Set-Content artifacts/commit.txt
+                '''
+            }
+        }
+
+        stage('Build') {
+            steps {
+                powershell '''
+                    $ErrorActionPreference = "Continue"
+
+                    & $env:DOCKER_EXE run --rm `
+                        -v "${env:WORKSPACE}:/app" `
+                        -w /app `
+                        node:22-alpine `
+                        sh -c "npm ci && npm test" 2>&1 |
+                        Tee-Object -FilePath artifacts/build.log
+
+                    if ($LASTEXITCODE -ne 0) {
+                        exit $LASTEXITCODE
+                    }
+
+                    & $env:DOCKER_EXE build `
+                        -t $env:IMAGE . 2>&1 |
+                        Tee-Object -FilePath artifacts/build.log -Append
+
+                    if ($LASTEXITCODE -ne 0) {
+                        exit $LASTEXITCODE
+                    }
+                '''
+            }
+        }
+
+        stage('Run (Docker)') {
+            steps {
+                powershell '''
+                    & $env:DOCKER_EXE rm -f $env:CONTAINER 2>$null
+
+                    & $env:DOCKER_EXE run -d `
+                        --name $env:CONTAINER `
+                        -p 3000:3000 `
+                        $env:IMAGE
+
+                    if ($LASTEXITCODE -ne 0) {
+                        exit $LASTEXITCODE
+                    }
+
+                    Start-Sleep -Seconds 5
+                '''
+            }
+        }
+
+        stage('Smoke Test') {
+            steps {
+                powershell '''
+                    $env:BASE_URL = "http://localhost:3000"
+                    $env:RESULT_FILE = "artifacts/smoke-results.txt"
+
+                    & "C:\\Program Files\\Git\\bin\\bash.exe" tests/smoke.sh
+
+                    if ($LASTEXITCODE -ne 0) {
+                        exit $LASTEXITCODE
+                    }
+                '''
+            }
+        }
+
+        stage('Archive Artifacts') {
+            steps {
+                powershell '''
+                    $version = Get-Content artifacts/version.txt -Raw
+
+                    @(
+                        "Pipeline: TaskFlow Release"
+                        "Build: $env:BUILD_NUMBER"
+                        "Version: $version"
+                        "Result: SUCCESS"
+                    ) | Set-Content artifacts/pipeline-report.txt
+                '''
+
+                archiveArtifacts artifacts: 'artifacts/**',
+                                 allowEmptyArchive: true
+            }
+        }
+
+        stage('Cleanup') {
+            steps {
+                powershell '''
+                    & $env:DOCKER_EXE rm -f $env:CONTAINER 2>$null
+                    & $env:DOCKER_EXE image rm $env:IMAGE 2>$null
+                    exit 0
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            powershell '''
+                New-Item -ItemType Directory -Force artifacts | Out-Null
+
+                $version = "UNKNOWN"
+
+                if (Test-Path artifacts/version.txt) {
+                    $version = (Get-Content artifacts/version.txt -Raw).Trim()
+                }
+
+                @(
+                    "Pipeline: TaskFlow Release"
+                    "Build: $env:BUILD_NUMBER"
+                    "Version: $version"
+                    "Result: ${currentBuild.currentResult}"
+                ) | Set-Content artifacts/pipeline-report.txt
+            '''
+
+            archiveArtifacts artifacts: 'artifacts/**',
+                             allowEmptyArchive: true
+
+            powershell '''
+                & $env:DOCKER_EXE rm -f $env:CONTAINER 2>$null
+                & $env:DOCKER_EXE image rm $env:IMAGE 2>$null
+                exit 0
+            '''
+        }
+    }
+}
